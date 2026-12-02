@@ -1,6 +1,6 @@
 {
     "name": "rust-drops-reminder-bot",
-    "version": "0.4.2",
+    "version": "0.4.4",
     "private": true,
     "description": "Discord reminder bot for Twitch and Kick Rust drops",
     "author": "Thomas Benton",
@@ -21,6 +21,10 @@
         "lint": "biome lint --error-on-warnings src",
         "start": "node dist/index.js",
         "deploy-commands": "tsx src/commands/registerCommands.ts"
+    },
+    "overrides": {
+        "glob": "^14.0.3",
+        "minimatch": "^11.0.3"
     },
     "dependencies": {
         "better-sqlite3": "^13.2.0",
