@@ -238,3 +238,22 @@ test("the client secret is never written to the logs, even when every source fai
     const logged = JSON.stringify([...warnings, ...errors].map((args) => args.map((arg) => (arg instanceof Error ? arg.message : arg))));
     assert.doesNotMatch(logged, new RegExp(SECRET));
 });
+
+test("the client secret is sent in the token request body, never in the URL", async (t) => {
+    const { requests } = harness(
+        t,
+        withFacepunchDown(helixOk({ data: [{ id: "c1", starts_at: START_ISO, ends_at: END_ISO }] }))
+    );
+    const provider = new TwitchDropsProvider(credentials);
+
+    await provider.fetchRustDrops();
+
+    const tokenRequest = requests.find((r) => r.url.startsWith(TOKEN_URL));
+    assert.ok(tokenRequest, "a token request was made");
+    assert.equal(tokenRequest.url, TOKEN_URL);
+    assert.equal(tokenRequest.init?.method, "POST");
+    const body = new URLSearchParams(String(tokenRequest.init?.body));
+    assert.equal(body.get("client_secret"), SECRET);
+    assert.equal(body.get("grant_type"), "client_credentials");
+    for (const request of requests) assert.ok(!request.url.includes(SECRET), `secret leaked into ${request.url}`);
+});
