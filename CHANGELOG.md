@@ -8,22 +8,12 @@ The format follows Keep a Changelog principles and this project uses Semantic Ve
 
 - No changes yet.
 
-## [0.4.4] - 2026-11-01
-
-### Changed
-
-- Removed a stray byte-order mark and a duplicate header comment from `src/services/reminderService.ts`, and added the missing final newline to `.env.example`, `LICENSE`, and `tsconfig.json`, matching `.editorconfig`.
-- Closed Dependabot PR #70 (`@types/node` 26.6.5 to 26.6.6) without merging, because 0.4.3 already includes that update.
-
-### Upgrade Notes
-
-- No functional, configuration, database, installer, or Discord command changes.
-
-## [0.4.3] - 2026-11-01
+## [0.4.4] - 2026-12-02
 
 ### Security
 
-- Development dependencies: `glob` and `minimatch` (used by `c8`) are pinned through npm `overrides` to patched releases, resolving the four moderate advisories noted in 0.4.1 without downgrading `c8`. `npm audit` now reports no vulnerabilities.
+- Updated `ws` (used by `discord.js`) from 8.21.3 to 8.23.1, resolving a high-severity advisory for memory exhaustion through unbounded automatic pong responses (GHSA-37g9-w4hg-h9qr). This was a lockfile update only.
+- Development dependencies: `glob` and `minimatch` (used by `c8`) are pinned through npm `overrides` to patched releases, resolving the four moderate advisories noted in 0.4.1 without downgrading `c8`. The lockfile now resolves `glob` 14.0.7, `minimatch` 11.0.10, and `cross-spawn` 7.1.2, resolving later advisories against those packages. `npm audit` now reports no vulnerabilities.
 - Log output now masks the Discord token, the Twitch client secret, bearer tokens, Discord-token-shaped strings, and `client_secret`/`access_token` values.
 
 ### Added
@@ -34,9 +24,11 @@ The format follows Keep a Changelog principles and this project uses Semantic Ve
 
 ### Changed
 
+- Merged Dependabot PR #73 with `better-sqlite3` 13.2.0, `discord.js` 14.28.1, `dotenv` 18.0.10, `@biomejs/biome` 2.6.8, and `@types/node` 26.6.6.
 - The Tenor GIF resolution and download code that was duplicated in the command handlers and the reminder service now lives in `src/services/tenorMedia.ts`. Commands still take the first GIF on the page so they answer quickly, and announcements still pick the largest variant of the page's own GIF.
-- Announcement GIF lookups are now cached for 10 minutes, like command lookups. Previously the result for each Tenor link, including a failed lookup, was kept until the bot restarted, so a link that failed once was never retried and a changed page was never re-read.
-- `@types/node` updated to 26.6.6.
+- Announcement GIF lookups are now cached for 10 minutes, like command lookups. Previously each result, including a failed lookup, was kept until the bot restarted.
+- Removed a stray byte-order mark and a duplicate header comment from `src/services/reminderService.ts`, and added the missing final newline to `.env.example`, `LICENSE`, and `tsconfig.json`, matching `.editorconfig`.
+- Closed Dependabot PR #70 (`@types/node` 26.6.5 to 26.6.6) without merging, because this release already includes that update.
 
 ### Upgrade Notes
 
