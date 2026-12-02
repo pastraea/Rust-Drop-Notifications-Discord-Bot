@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import { Client } from "discord.js";
 import { BotDb } from "./db.js";
 import type { DropsProvider } from "./providers/base.js";
-import { startScheduler } from "./scheduler.js";
+import { runDropsCycle, startScheduler, waitForDropCycles } from "./scheduler.js";
 
 function createFixture(t: TestContext) {
     const directory = mkdtempSync(path.join(tmpdir(), "rust-drops-scheduler-"));
@@ -75,4 +75,54 @@ test("a failing cycle is logged and does not break later cycles or stop()", asyn
 
     assert.ok(fetches >= 2, "scheduler must keep running after a failed cycle");
     assert.ok(errors.length >= 2);
+});
+
+test("drop cycles never overlap: a second request waits for the running one", async (t) => {
+    const { db, client } = createFixture(t);
+    let active = 0;
+    let maxActive = 0;
+    let fetches = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const provider: DropsProvider = {
+        platform: "twitch",
+        async fetchRustDrops() {
+            fetches++;
+            active++;
+            maxActive = Math.max(maxActive, active);
+            if (fetches === 1) await gate;
+            active--;
+            return [];
+        }
+    };
+    const deps = { client, db, providers: [provider], intervalMs: 0 };
+
+    const first = runDropsCycle(deps);
+    const second = runDropsCycle(deps, { forceAnnounce: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(fetches, 1, "the second cycle must not start while the first is running");
+
+    release();
+    await Promise.all([first, second]);
+    await waitForDropCycles();
+    assert.equal(fetches, 2);
+    assert.equal(maxActive, 1);
+});
+
+test("a failed cycle does not block the next one", async (t) => {
+    const { db, client } = createFixture(t);
+    let fetches = 0;
+    const provider: DropsProvider = {
+        platform: "twitch",
+        async fetchRustDrops() {
+            fetches++;
+            if (fetches === 1) throw new Error("provider down");
+            return [];
+        }
+    };
+    const deps = { client, db, providers: [provider], intervalMs: 0 };
+
+    await assert.rejects(runDropsCycle(deps), /provider down/);
+    await runDropsCycle(deps);
+    assert.equal(fetches, 2);
 });

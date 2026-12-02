@@ -3,9 +3,11 @@ import {
     AttachmentBuilder,
     ButtonBuilder,
     ButtonStyle,
+    ChannelType,
     EmbedBuilder,
     MessageFlags,
     ModalBuilder,
+    PermissionFlagsBits,
     TextInputBuilder,
     TextInputStyle,
     type ButtonInteraction,
@@ -50,6 +52,10 @@ const BEE_QUIZ_MODAL_PREFIX = "beequiz-modal";
 const RESET_SECRETS_YES_BUTTON_PREFIX = "secrets-reset-yes";
 const RESET_SECRETS_NO_BUTTON_PREFIX = "secrets-reset-no";
 const GIF_DOWNLOAD_TIMEOUT_MS = 3000;
+/** Each `/checkdrops` posts to the reminder channel and pings opted-in users, so runs are spaced out server-wide. */
+export const CHECKDROPS_COOLDOWN_MS = 60 * 1000;
+/** Upper bound on one user's custom GIF list, which also bounds the shared custom pool. */
+export const MAX_CUSTOM_GIFS_PER_USER = 25;
 const ALL_ALERT_TYPES: AlertType[] = ["alert_24h_6am", "alert_12h_6pm", "alert_1h", "alert_checkdrops"];
 const MAX_GIF_LIST_PREVIEW_ATTACHMENTS = 2;
 const ALERT_TYPE_TOKEN_MAP = new Map<string, AlertType>([
@@ -77,6 +83,30 @@ interface BeeQuizWord {
 interface BeeQuizSession {
     words: BeeQuizWord[];
     index: number;
+}
+
+let lastCheckdropsAtMs = Number.NEGATIVE_INFINITY;
+
+/** Clears the `/checkdrops` cooldown. Exposed for tests. */
+export function resetCheckdropsCooldown(): void {
+    lastCheckdropsAtMs = Number.NEGATIVE_INFINITY;
+}
+
+/**
+ * Allows server-wide commands only for members with Manage Server, replying with an explanation otherwise.
+ * Discord already hides these commands from other members once they are registered with default permissions; this
+ * also covers commands registered by older versions and subcommands such as `/gifs mode`.
+ */
+async function requireServerManager(interaction: ChatInputCommandInteraction): Promise<boolean> {
+    if (interaction.inGuild() && interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+        return true;
+    }
+
+    await interaction.reply({
+        content: "You need the **Manage Server** permission to use this command.",
+        flags: MessageFlags.Ephemeral
+    });
+    return false;
 }
 
 const beeQuizSessions = new Map<string, BeeQuizSession>();
@@ -498,18 +528,18 @@ export async function handleChatInputCommand(
     if (interaction.commandName === "help") {
         const helpText = [
             "**Rust Drop Notifications - Commands**",
-            "`/setchannel channel:<#channel>` - Set where reminders are posted.",
-            `\`/${CLOSING_PHRASE_COMMAND} state:<on|off>\` - Toggle the closing phrase in announcements.`,
+            "`/setchannel channel:<#channel>` - Set where reminders are posted. (Manage Server)",
+            `\`/${CLOSING_PHRASE_COMMAND} state:<on|off>\` - Toggle the closing phrase in announcements. (Manage Server)`,
             "`/alerts enable types:<24h 12h 1h checkdrops|all>` - Enable one or more alerts.",
             "`/alerts disable types:<24h 12h 1h checkdrops|all>` - Disable one or more alerts.",
             "`/alerts status` - Show your current alert settings.",
-            "`/gifs mode mode:<default|custom|both>` - Set GIF source mode.",
-            "`/gifs add url:<tenor_view_url>` - Add a GIF to your custom list.",
+            "`/gifs mode mode:<default|custom|both>` - Set GIF source mode. (Manage Server)",
+            `\`/gifs add url:<tenor_view_url>\` - Add a GIF to your custom list (up to ${MAX_CUSTOM_GIFS_PER_USER}).`,
             "`/gifs remove id:<gif_id>` - Remove one of your custom GIFs.",
             "`/gifs rename id:<gif_id> name:<new_name>` - Rename one of your custom GIFs.",
             "`/gifs list page:<n>` - List your custom GIF entries with previews.",
             "`/gifs status` - Show current mode and list counts.",
-            "`/checkdrops` - Run an immediate drops check.",
+            "`/checkdrops` - Run an immediate drops check. (Manage Server, once per minute)",
             "`/help` - Show this help message."
         ].join("\n");
 
@@ -518,7 +548,17 @@ export async function handleChatInputCommand(
     }
 
     if (interaction.commandName === "setchannel") {
+        if (!(await requireServerManager(interaction))) return;
+
         const channel = interaction.options.getChannel("channel", true);
+        if (channel.type !== ChannelType.GuildText) {
+            await interaction.reply({
+                content: "Reminders can only be posted in a text channel.",
+                flags: MessageFlags.Ephemeral
+            });
+            return;
+        }
+
         deps.db.setSetting("reminder_channel_id", channel.id);
         await interaction.reply({
             content: `Reminder channel set to <#${channel.id}>.`,
@@ -528,6 +568,8 @@ export async function handleChatInputCommand(
     }
 
     if (isClosingPhraseCommandName(interaction.commandName)) {
+        if (!(await requireServerManager(interaction))) return;
+
         const state = interaction.options.getString("state", true);
         const enabled = state === "on";
         deps.db.setBlahBlahIdkLmaoEnabled(enabled);
@@ -620,6 +662,8 @@ export async function handleChatInputCommand(
         const sub = interaction.options.getSubcommand();
 
         if (sub === "mode") {
+            if (!(await requireServerManager(interaction))) return;
+
             const mode = interaction.options.getString("mode", true) as GifMode;
             deps.db.setGifMode(mode);
             await interaction.reply({
@@ -677,6 +721,23 @@ export async function handleChatInputCommand(
                         ? [buildGifWithSecretFooterEmbed("no-cheating.gif", secretLines)]
                         : [],
                     files: noCheatingGif ? [noCheatingGif] : [],
+                });
+                return;
+            }
+
+            const existing = deps.db.listCustomGifs(interaction.user.id);
+            if (existing.some((gif) => normalizeTenorViewUrl(gif.viewUrl) === normalizedUrl)) {
+                await interaction.reply({
+                    content: "That GIF is already in your custom list.",
+                    flags: MessageFlags.Ephemeral
+                });
+                return;
+            }
+
+            if (existing.length >= MAX_CUSTOM_GIFS_PER_USER) {
+                await interaction.reply({
+                    content: `Your custom GIF list is full (${MAX_CUSTOM_GIFS_PER_USER} GIFs). Remove one with /gifs remove first.`,
+                    flags: MessageFlags.Ephemeral
                 });
                 return;
             }
@@ -800,6 +861,19 @@ export async function handleChatInputCommand(
     }
 
     if (interaction.commandName === "checkdrops") {
+        if (!(await requireServerManager(interaction))) return;
+
+        const nowMs = Date.now();
+        const retryAtMs = lastCheckdropsAtMs + CHECKDROPS_COOLDOWN_MS;
+        if (nowMs < retryAtMs) {
+            await interaction.reply({
+                content: `A drops check was run recently. Try again <t:${Math.ceil(retryAtMs / 1000)}:R>.`,
+                flags: MessageFlags.Ephemeral
+            });
+            return;
+        }
+        lastCheckdropsAtMs = nowMs;
+
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const checkdropsMode =
             interaction.options.getString("mode") === "full" ? "full" : "verified";
