@@ -27,9 +27,12 @@ Releases are published by `.github/workflows/release.yml` when a version tag is 
 5. Create an annotated tag whose subject line becomes the release title, for example `git tag -a v<version> -m "v<version> - Short Title"`, and push it. The workflow verifies that the tag, `package.json`, `package-lock.json`, and changelog agree, repeats the validation on Windows, builds the EXE, and creates the release.
 6. Confirm the release has exactly one asset, `Rust-Drop-Notifications-Discord-Bot-Setup-<version>.exe`, then delete the release branch. The opt-in updater only accepts a stable release with that asset name, the expected URL and size, and GitHub's SHA-256 digest, so do not rename or add assets.
 
-If the workflow fails nothing is published. Fix the cause, delete and re-push the tag, or as a last resort build the EXE locally and create the release by hand with `gh release create`, keeping the same asset name. The workflow refuses to run if a release for the tag already exists.
+If the workflow fails nothing is published. Version tags are protected by the **Release tags** repository rulesets: only the maintainer can create a `v*` tag, and nobody can move or delete one. To retry a failed release, either fix the cause and release the next patch version, or temporarily set the "Release tags: immutable" ruleset to disabled (Settings > Rules > Rulesets), delete and re-push the tag, then enable it again. As a last resort build the EXE locally and create the release by hand with `gh release create`, keeping the same asset name. The workflow refuses to run if a release for the tag already exists.
+
+`main` is protected too: changes reach it only through a pull request whose CI checks pass.
 
 ## Practical Rules for This Project
 
 - Changes to command names, env vars (including accepted values and ranges), database schema, installer or updater behavior, or message contract should be treated as potentially breaking.
 - Dependency-only upgrades can be patch releases unless they alter runtime behavior.
+- The installer and updater pin the ffmpeg binary that `ffmpeg-static` downloads (`$script:FfmpegBinaryRelease` and `$script:FfmpegBinarySha256` in `src/installer/WindowsInstall.psm1`). When an update changes ffmpeg-static's `binary-release-tag`, CI fails until both are updated from the digest GitHub publishes for that release's `ffmpeg-win32-x64` asset (`gh api repos/eugeneware/ffmpeg-static/releases/tags/<tag>`).

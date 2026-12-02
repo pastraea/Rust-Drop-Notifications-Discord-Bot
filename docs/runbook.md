@@ -182,6 +182,7 @@ The latest stable GitHub release must include the expected EXE asset and GitHub
 SHA-256 digest. Checks have a 15-second API timeout; downloads have a 120-second
 timeout. Dependency build duration depends on the machine/network. No automatic
 Node.js upgrade or Discord command deployment occurs. A network/build failure
+(including a downloaded ffmpeg that fails its SHA-256 check)
 is logged and leaves the old version available to launch. A maintenance-lock
 conflict or failed restoration blocks launch rather than starting during mutation.
 
