@@ -12,6 +12,7 @@ import type { DropsProvider } from "./providers/base.js";
 import { startScheduler } from "./scheduler.js";
 import { createShutdown } from "./shutdown.js";
 import { logger } from "./logger.js";
+import { SAFE_ALLOWED_MENTIONS } from "./services/mentions.js";
 
 /**
  * Bot entrypoint: bootstraps runtime config, providers, interaction handlers, and scheduler.
@@ -23,7 +24,8 @@ logger.addSecret(config.DISCORD_TOKEN);
 logger.addSecret(config.TWITCH_CLIENT_SECRET);
 const log = logger.child("bot");
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+// User mentions only by default: no message from this bot can ping @everyone, @here, or a role.
+const client = new Client({ intents: [GatewayIntentBits.Guilds], allowedMentions: SAFE_ALLOWED_MENTIONS });
 const db = new BotDb(config.DATABASE_PATH);
 let scheduler: ReturnType<typeof startScheduler> | undefined;
 

@@ -9,6 +9,7 @@ import type { BotDb, TimedAlertType } from "../db.js";
 import { logger } from "../logger.js";
 import { isValidTenorViewUrl, normalizeTenorViewUrl } from "./tenor.js";
 import { downloadMedia, tenorMedia } from "./tenorMedia.js";
+import { SAFE_ALLOWED_MENTIONS } from "./mentions.js";
 import { getChannelsSummaryForDrop, getDropChannelConfidence, hasListedDropChannels } from "./announcementTargets.js";
 import {
     APPROVED_RUST_GIF_VIEW_URLS,
@@ -256,14 +257,14 @@ async function sendMemeNotification(
     const fallbackContent = buildFallbackContent();
 
     if (!mediaGifUrl) {
-        await textChannel.send({ content: fallbackContent });
+        await textChannel.send({ content: fallbackContent, allowedMentions: SAFE_ALLOWED_MENTIONS });
         return;
     }
 
     try {
         const downloadedBuffer = await downloadMedia(mediaGifUrl, GIF_DOWNLOAD_TIMEOUT_MS);
         if (!downloadedBuffer) {
-            await textChannel.send({ content: fallbackContent });
+            await textChannel.send({ content: fallbackContent, allowedMentions: SAFE_ALLOWED_MENTIONS });
             return;
         }
 
@@ -274,10 +275,11 @@ async function sendMemeNotification(
 
         await textChannel.send({
             content: baseContent,
+            allowedMentions: SAFE_ALLOWED_MENTIONS,
             files: [attachment]
         });
     } catch {
-        await textChannel.send({ content: fallbackContent });
+        await textChannel.send({ content: fallbackContent, allowedMentions: SAFE_ALLOWED_MENTIONS });
     }
 }
 
