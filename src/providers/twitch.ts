@@ -168,12 +168,17 @@ export class TwitchDropsProvider implements DropsProvider {
             return this.cachedToken.value;
         }
 
-        const url = new URL("https://id.twitch.tv/oauth2/token");
-        url.searchParams.set("client_id", this.options.clientId ?? "");
-        url.searchParams.set("client_secret", this.options.clientSecret ?? "");
-        url.searchParams.set("grant_type", "client_credentials");
-
-        const response = await fetch(url, { method: "POST", signal: AbortSignal.timeout(8000) });
+        // Credentials go in the form body, never the URL, so they cannot end up in proxy or request logs.
+        const response = await fetch("https://id.twitch.tv/oauth2/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+                client_id: this.options.clientId ?? "",
+                client_secret: this.options.clientSecret ?? "",
+                grant_type: "client_credentials"
+            }),
+            signal: AbortSignal.timeout(8000)
+        });
         if (!response.ok) {
             throw new Error(`Twitch OAuth request failed with status ${response.status}`);
         }

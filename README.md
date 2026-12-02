@@ -30,21 +30,32 @@ See the design doc in [docs/architecture.md](docs/architecture.md).
 
 ## Command Reference
 
-| Command | Inputs | Output | Typical Permission |
+| Command | Inputs | Output | Permission |
 | --- | --- | --- | --- |
-| `/setchannel` | `channel` | Sets reminder destination channel | Server admin/moderator |
-| `/closingphrase` | `state` (`on`\|`off`) | Enables/disables closing phrase in announcements | Server admin/moderator |
+| `/setchannel` | `channel` (text channel) | Sets reminder destination channel | Manage Server |
+| `/closingphrase` | `state` (`on`\|`off`) | Enables/disables closing phrase in announcements | Manage Server |
 | `/alerts enable` | `types` (optional) | Enables selected alert types for caller | Any member |
 | `/alerts disable` | `types` (optional) | Disables selected alert types for caller | Any member |
 | `/alerts status` | none | Shows caller alert configuration and provider source modes | Any member |
-| `/gifs mode` | `mode` (`default`\|`custom`\|`both`) | Sets GIF source mode | Any member |
-| `/gifs add` | `url` | Adds custom GIF URL for caller | Any member |
+| `/gifs mode` | `mode` (`default`\|`custom`\|`both`) | Sets GIF source mode for the server | Manage Server |
+| `/gifs add` | `url` | Adds custom GIF URL for caller (up to 25 each) | Any member |
 | `/gifs remove` | `id` | Removes custom GIF entry | Any member |
 | `/gifs rename` | `id`, `name` | Renames custom GIF entry | Any member |
 | `/gifs list` | `page` (optional) | Lists custom GIF entries | Any member |
 | `/gifs status` | none | Shows mode and GIF list counts | Any member |
-| `/checkdrops` | `mode` (optional) | Triggers immediate drop check and reminder output | Server admin/moderator |
+| `/checkdrops` | `mode` (optional) | Triggers immediate drop check and reminder output (once per minute) | Manage Server |
 | `/help` | none | Displays command help text | Any member |
+
+Commands marked Manage Server change settings for the whole server or post to the
+reminder channel. Discord hides them from members without that permission, and the bot
+checks it again when they run. Server admins can let other roles see a command under
+Server Settings > Integrations, but the bot still requires Manage Server to run it.
+Register commands again after upgrading (`npm run deploy-commands`, or the installer's
+command registration option) so Discord picks up the permission defaults.
+
+Custom GIFs must be plain Tenor view links (`https://tenor.com/view/...`); query strings
+are removed and anything else is rejected. Announcements can mention opted-in users but
+never `@everyone`, `@here`, or roles.
 
 Examples:
 
@@ -203,6 +214,9 @@ Run setup **as administrator**, using the same Windows account that should run t
 bot. A different administrator account would own the resulting startup task and shortcuts.
 The installer copies its bundled bot files, not a download from source control.
 It requires internet access for `npm ci` (run with `--ignore-scripts`, followed by `npm rebuild ffmpeg-static`, so no C++ compiler is needed) and, if selected, Discord command registration.
+Setup then checks the downloaded ffmpeg against the SHA-256 that GitHub publishes for that
+ffmpeg release, and stops before changing anything if it does not match. Automatic updates
+do the same.
 Node.js 22.12+ and npm are required. The optional Node.js checkbox uses Windows App
 Installer (`winget`) to download the exact `OpenJS.NodeJS.LTS` package if needed;
 Windows may request consent. If winget is absent, install Node.js LTS manually.
@@ -388,6 +402,11 @@ Common issues and fixes:
 6. `npm install`/`npm ci` fails with `node-gyp` or "Could not find any Visual Studio installation".
    - npm tried to compile `better-sqlite3`, which is unnecessary. Install with
      `npm ci --ignore-scripts` and then `npm rebuild ffmpeg-static`. The Windows setup does this itself.
+
+7. Setup or an automatic update stops with `Media tools verification failed`.
+   - The ffmpeg download was incomplete (usually an interrupted connection) or did not match the
+     published release, so it was removed and nothing was installed or replaced. Check the
+     connection and run setup again; an update retries at the next launch.
 
 For operations-level response steps, see [docs/runbook.md](docs/runbook.md).
 

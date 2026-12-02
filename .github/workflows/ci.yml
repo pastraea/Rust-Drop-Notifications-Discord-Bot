@@ -21,7 +21,25 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          cache: npm
+      # Same steps as the installer, then the installer's own check of the downloaded ffmpeg against its pinned
+      # SHA-256, so a dependency update that changes the ffmpeg binary fails here rather than on users' machines.
+      - name: Verify the ffmpeg binary that installations download
+        shell: powershell
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm rebuild ffmpeg-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $install = Import-Module .\src\installer\WindowsInstall.psm1 -PassThru
+          & $install { param($Directory) Assert-MediaToolsBinary $Directory } (Get-Location).Path
       - name: Test Windows uninstall safeguards and desktop layout
         shell: powershell
         run: .\src\installer\Test-WindowsUninstall.ps1
@@ -29,7 +47,7 @@ jobs:
         shell: powershell
         run: .\src\installer\Test-Executable.ps1
       - name: Upload Windows setup executable
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-setup
           path: artifacts/*.exe
@@ -47,16 +65,20 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
+      # Install scripts are skipped: none are needed to lint, build, test, or audit, and skipping them keeps
+      # third-party code from running at install time.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Lint
         if: matrix.node-version == '22.x'
@@ -74,7 +96,7 @@ jobs:
 
       - name: Upload coverage artifact
         if: matrix.node-version == '22.x'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: coverage/
@@ -84,16 +106,20 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.x
           cache: npm
 
+      # Install scripts are skipped: none are needed to lint, build, test, or audit, and skipping them keeps
+      # third-party code from running at install time.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # Runtime (production) dependencies only; development-only tooling advisories are reviewed at release time.
       - name: Audit runtime dependencies

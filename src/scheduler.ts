@@ -29,16 +29,31 @@ export interface RunCycleOptions {
     forceAnnounceMode?: "verified" | "full";
 }
 
+/** Tail of the queue of drop cycles. Settles (never rejects) once every queued cycle has finished. */
+let cycleQueue: Promise<void> = Promise.resolve();
+
 /**
  * Runs one full drops cycle: provider sync then reminder dispatch.
+ *
+ * Cycles never overlap. A cycle requested while another is running (for example `/checkdrops` during a scheduled
+ * check) waits for it to finish first, so two cycles cannot sync and announce the same drops at the same time.
  */
-export async function runDropsCycle(deps: SchedulerDeps, options?: RunCycleOptions) {
-    await syncDrops(deps.db, deps.providers);
-    await sendActiveDropReminders(deps.client, deps.db, {
-        forceAnnounce: options?.forceAnnounce,
-        forceAnnounceMode: options?.forceAnnounceMode,
-        intervalMs: deps.intervalMs
+export function runDropsCycle(deps: SchedulerDeps, options?: RunCycleOptions): Promise<void> {
+    const run = cycleQueue.then(async () => {
+        await syncDrops(deps.db, deps.providers);
+        await sendActiveDropReminders(deps.client, deps.db, {
+            forceAnnounce: options?.forceAnnounce,
+            forceAnnounceMode: options?.forceAnnounceMode,
+            intervalMs: deps.intervalMs
+        });
     });
+    cycleQueue = run.catch(() => undefined);
+    return run;
+}
+
+/** Resolves once every drop cycle queued so far, scheduled or manual, has finished. */
+export function waitForDropCycles(): Promise<void> {
+    return cycleQueue;
 }
 
 /**
@@ -97,11 +112,12 @@ export function startScheduler(deps: SchedulerDeps) {
     const timer = setInterval(() => launch("scheduled"), deps.intervalMs);
 
     return {
-        /** Stops scheduling new cycles and resolves once any cycle already running has finished. */
+        /** Stops scheduling new cycles and resolves once any cycle already running (including manual ones) has finished. */
         async stop() {
             stopped = true;
             clearInterval(timer);
             await currentCycle;
+            await waitForDropCycles();
         }
     };
 }

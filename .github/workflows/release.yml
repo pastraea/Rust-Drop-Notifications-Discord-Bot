@@ -2,6 +2,11 @@ name: Release
 
 # Publishes a GitHub release when a version tag such as v0.4.1 is pushed. Everything the release process
 # in VERSIONING.md validates by hand runs here first, and nothing is published if any step fails.
+#
+# Two jobs keep write access away from third-party code: `build` installs dependencies, runs every check, and builds
+# the setup EXE with a read-only token; `publish` holds the only write permission and runs no repository or npm code,
+# it just attaches the already-verified EXE to a new release. Actions are pinned to commit SHAs (Dependabot updates
+# them), because the EXE this workflow publishes is what every auto-updating installation trusts.
 on:
   push:
     tags:
@@ -12,15 +17,21 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify tag, package version, and changelog agree
         id: meta
@@ -38,7 +49,7 @@ jobs:
           if (-not (Select-String -Path CHANGELOG.md -Pattern ('^## \[' + [regex]::Escape($version) + '\] - \d{4}-\d{2}-\d{2}') -Quiet)) {
             throw "CHANGELOG.md has no dated '## [$version]' section."
           }
-          gh release view $env:TAG *> $null
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
           $releaseExists = ($LASTEXITCODE -eq 0)
           # "Not found" is the expected result; clear it so the step does not inherit a failing exit code.
           $global:LASTEXITCODE = 0
@@ -46,7 +57,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.x
           cache: npm
@@ -60,6 +71,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm rebuild ffmpeg-static
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify the downloaded ffmpeg binary
+        shell: powershell
+        run: |
+          $install = Import-Module .\src\installer\WindowsInstall.psm1 -PassThru
+          & $install { param($Directory) Assert-MediaToolsBinary $Directory } (Get-Location).Path
 
       - name: Lint
         run: npm run lint
@@ -87,7 +104,6 @@ jobs:
         run: npm run test:updater
 
       - name: Verify the release asset
-        id: asset
         shell: pwsh
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -95,13 +111,10 @@ jobs:
           $expected = "Rust-Drop-Notifications-Discord-Bot-Setup-$env:VERSION.exe"
           $files = @(Get-ChildItem artifacts -Filter '*.exe' | Where-Object { $_.Name -eq $expected })
           if ($files.Count -ne 1) { throw "Expected exactly one $expected in artifacts." }
-          # The updater accepts exactly one asset, so nothing else may be attached.
-          "path=$($files[0].FullName)" >> $env:GITHUB_OUTPUT
 
       - name: Prepare release notes from the changelog
         shell: pwsh
         env:
-          TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.meta.outputs.version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -115,18 +128,60 @@ jobs:
           if (-not $notes) { throw "The changelog section for $env:VERSION is empty." }
           $notes += "`n`n## Important notes`nDownload the setup EXE below. It opens without Node.js/npm or a repository checkout. The EXE remains **unsigned** with **studio bijou** company metadata, so Windows may show unknown-publisher or SmartScreen warnings. Installations with automatic updates enabled pick this release up on their next launch."
           $notes += "`n`n## Validation`nLint, build, tests, runtime dependency audit, Windows installer/uninstaller, executable packaging, and updater checks passed in [this workflow run]($env:RUN_URL) before publishing."
-          [IO.File]::WriteAllText((Join-Path $PWD 'release-notes.md'), $notes)
+          [IO.File]::WriteAllText((Join-Path $PWD 'artifacts\release-notes.md'), $notes)
+
+      - name: Hand the verified files to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            artifacts/Rust-Drop-Notifications-Discord-Bot-Setup-${{ steps.meta.outputs.version }}.exe
+            artifacts/release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the verified files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+
+      - name: Check the files to publish
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $expected = "Rust-Drop-Notifications-Discord-Bot-Setup-$env:VERSION.exe"
+          # The updater accepts exactly one asset, so nothing else may be attached.
+          $exes = @(Get-ChildItem release-files -Filter '*.exe')
+          if ($exes.Count -ne 1 -or $exes[0].Name -cne $expected) { throw "Expected exactly one $expected to publish." }
+          if (-not (Test-Path -LiteralPath release-files/release-notes.md -PathType Leaf)) { throw 'Release notes are missing.' }
 
       - name: Publish the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          ASSET: ${{ steps.asset.outputs.path }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           # The release title is the annotated tag's subject line when it has one, otherwise the tag name.
-          git fetch --force origin "+refs/tags/$($env:TAG):refs/tags/$($env:TAG)"
-          $title = (git for-each-ref "refs/tags/$env:TAG" --format='%(contents:subject)').Trim()
-          if (-not $title) { $title = $env:TAG }
-          gh release create $env:TAG $env:ASSET --title $title --notes-file release-notes.md --verify-tag --latest
+          $title = $env:TAG
+          $ref = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:TAG" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Reading the tag failed.' }
+          if ($ref.object.type -eq 'tag') {
+            $tag = gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$($ref.object.sha)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'Reading the annotated tag failed.' }
+            $subject = ($tag.message -split "`n")[0].Trim()
+            if ($subject) { $title = $subject }
+          }
+          $asset = "release-files/Rust-Drop-Notifications-Discord-Bot-Setup-$env:VERSION.exe"
+          gh release create $env:TAG $asset --repo $env:GITHUB_REPOSITORY --title $title `
+            --notes-file release-files/release-notes.md --verify-tag --latest
           if ($LASTEXITCODE -ne 0) { throw 'Creating the release failed.' }

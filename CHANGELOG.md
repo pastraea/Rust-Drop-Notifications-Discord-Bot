@@ -8,6 +8,34 @@ The format follows Keep a Changelog principles and this project uses Semantic Ve
 
 - No changes yet.
 
+## [0.4.5] - 2026-12-02
+
+A security release. Upgrading is recommended for every installation: in 0.4.4 and earlier, any member of the server could change server-wide settings and make the bot post arbitrary text, including `@everyone` pings, in the reminder channel.
+
+### Security
+
+- Custom GIF links are validated as complete Tenor view URLs. Previously only the start of a link was checked, so a member could store `https://tenor.com/view/x` followed by arbitrary text (for example `@everyone` and a phishing link) and have the bot post it in the reminder channel whenever that GIF could not be loaded. Links are normalized to `https://tenor.com/view/<slug>` (query strings and fragments removed, `www.tenor.com` accepted) and limited to 512 characters. Stored links that do not pass are skipped when GIFs are picked.
+- The bot can no longer ping `@everyone`, `@here`, or roles. Every message allows user mentions only, mentions in campaign titles from Twitch, Kick, and Facepunch are neutralized, and channel names that are not plain logins or slugs are dropped.
+- `/setchannel`, `/closingphrase`, `/gifs mode`, and `/checkdrops` require the Manage Server permission. Previously any member could redirect announcements, change server-wide settings, or trigger announcements that ping every opted-in user. `/setchannel` accepts text channels only.
+- `/checkdrops` can run once per minute across the server, and drop checks never overlap: a manual check started during a scheduled one waits for it to finish, and shutdown waits for a manual check in progress.
+- Each member can keep up to 25 custom GIFs.
+- Installation and automatic updates verify the ffmpeg binary that `ffmpeg-static` downloads against the SHA-256 GitHub publishes for that release. ffmpeg-static does not check its own download, so an interrupted or substituted download was previously used as-is (an interrupted one silently disabled GIF upscaling). A mismatch removes the file and stops before anything is installed or replaced.
+- Downloads are size-limited: GIFs to 16 MB and Tenor pages to 4 MB, so an oversized response can no longer exhaust memory.
+- GIF upscaling reads the image size from the GIF header instead of decoding every frame, and skips GIFs that would become taller than 2048 pixels. The unmaintained `gifwrap` dependency (last released in 2022) and its dependencies are removed.
+- The Twitch client secret is sent in the token request body instead of the URL, so it cannot appear in proxy or request logs.
+- Release workflow: validation and the EXE build run with read-only repository access; a separate job that runs no repository or npm code publishes the release. All GitHub Actions are pinned to commit SHAs, checkouts no longer keep the GitHub token on disk, and Linux CI installs dependencies without running install scripts.
+- Repository: CodeQL now analyzes the TypeScript and the workflow files; Dependabot security alerts, secret scanning with push protection, and private vulnerability reporting are enabled; `main` accepts changes only through pull requests with passing CI; and `v*` release tags can be created only by the maintainer and never moved or deleted.
+
+### Added
+
+- Tests for command permissions, `/setchannel` channel types, `/gifs add` validation and limits, and the `/checkdrops` cooldown (`src/commands/handleInteraction.test.ts`); mention neutralization (`src/services/mentions.test.ts`); stricter Tenor URL handling; non-overlapping drop cycles; download size limits; GIF header sizing; the Twitch token request; and ffmpeg verification in the installer and updater suites.
+
+### Upgrade Notes
+
+- Register commands again after upgrading (`npm run deploy-commands`, or the installer's command registration option) so Discord hides the Manage Server commands from other members. The bot enforces the permission either way.
+- Members without Manage Server can no longer use `/setchannel`, `/closingphrase`, `/gifs mode`, or `/checkdrops`.
+- No configuration or database changes.
+
 ## [0.4.4] - 2026-12-02
 
 ### Security

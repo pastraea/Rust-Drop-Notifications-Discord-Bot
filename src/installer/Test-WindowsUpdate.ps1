@@ -182,6 +182,10 @@ try { Start-Sleep -Seconds 30 } finally { $mutex.ReleaseMutex(); $mutex.Dispose(
                 'built' | Set-Content -LiteralPath (Join-Path $Directory 'dist\index.js')
             }
         }
+        function script:Assert-MediaToolsBinary {
+            param($Directory)
+            $script:updateCommands += 'Update media tools verification'
+        }
     }
     & $module {
         $script:activeBot = $false
@@ -244,7 +248,10 @@ try { Start-Sleep -Seconds 30 } finally { $mutex.ReleaseMutex(); $mutex.Dispose(
     $installCommands = @(& $install { $script:updateCommands })
     $dependencyIndex = [array]::IndexOf($installCommands, 'Update dependency installation: ci --ignore-scripts --no-audit --no-fund')
     Assert-Update ($dependencyIndex -ge 0) 'Update dependencies must install with --ignore-scripts so better-sqlite3 is never compiled from source.'
-    Assert-Update ([array]::IndexOf($installCommands, 'Update media tools installation: rebuild ffmpeg-static') -gt $dependencyIndex) 'Update must run the ffmpeg-static install step after the script-free install.'
+    $mediaIndex = [array]::IndexOf($installCommands, 'Update media tools installation: rebuild ffmpeg-static')
+    Assert-Update ($mediaIndex -gt $dependencyIndex) 'Update must run the ffmpeg-static install step after the script-free install.'
+    $verifyIndex = [array]::IndexOf($installCommands, 'Update media tools verification')
+    Assert-Update ($verifyIndex -gt $mediaIndex -and $verifyIndex -lt [array]::IndexOf($installCommands, 'Update build: run build')) 'Update must verify the downloaded ffmpeg right after installing it and before the build.'
     Assert-Update ((Get-Content -LiteralPath (Join-Path $repository '.env') -Raw) -match 'fixture-only-token') 'Update lost configuration.'
     foreach ($name in @('bot.db', 'bot.db-wal', 'bot.db-shm')) {
         Assert-Update ((Get-Content -LiteralPath (Join-Path $repository "data\$name") -Raw).Trim() -eq "retained-$name") "Update lost $name."

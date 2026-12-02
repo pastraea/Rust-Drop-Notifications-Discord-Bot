@@ -71,6 +71,14 @@ Covered areas:
   preservation. GitHub/download/Node/process adapters are mocked; actual temporary
   directory moves and compiled EXE resource extraction are exercised.
 
+## Static Analysis and Supply Chain Checks
+
+- CodeQL (`.github/workflows/codeql.yml`) analyzes the TypeScript and the GitHub Actions workflows on every
+  pull request, on pushes to `main`, and weekly, with the `security-extended` queries.
+- The Windows CI job installs dependencies the way setup does and runs the installer's ffmpeg SHA-256 check,
+  so a dependency update that changes the downloaded ffmpeg fails CI. The release workflow repeats the check.
+- `npm audit --omit=dev --audit-level=high` runs in CI and before every release.
+
 ## Gaps and Next Targets
 
 1. Provider tests
@@ -80,8 +88,9 @@ Covered areas:
 
 2. Interaction tests
 
-- command routing and validation
-- permission-sensitive command behavior
+- command routing and validation beyond the cases in `src/commands/handleInteraction.test.ts`
+  (Manage Server checks, `/setchannel` channel type, `/gifs add` URL validation and per-user
+  limit, and the `/checkdrops` cooldown are covered there)
 - error reply fallback behavior
 - how `handleInteraction.ts` and `reminderService.ts` fall back when a GIF cannot be resolved or downloaded
 

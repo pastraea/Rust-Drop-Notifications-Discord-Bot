@@ -1,4 +1,5 @@
-import { SlashCommandBuilder } from "discord.js";
+import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { MAX_TENOR_VIEW_URL_LENGTH } from "../services/tenor.js";
 import {
     CLOSING_PHRASE_COMMAND
 } from "./commandNames.js";
@@ -7,11 +8,18 @@ import {
  * Slash command definitions used for guild command registration.
  */
 
+/**
+ * Server-wide settings and announcements need Manage Server. Discord hides and blocks these commands for other
+ * members (server admins can adjust that under Server Settings > Integrations), and the handlers check again.
+ */
+const SERVER_MANAGER_PERMISSIONS = PermissionFlagsBits.ManageGuild;
+
 /** Canonical slash command schema consumed by the deploy script. */
 function buildClosingPhraseCommand(name: string) {
     return new SlashCommandBuilder()
         .setName(name)
         .setDescription("Turn the closing phrase on or off in bot announcements")
+        .setDefaultMemberPermissions(SERVER_MANAGER_PERMISSIONS)
         .addStringOption((opt) =>
             opt
                 .setName("state")
@@ -28,8 +36,13 @@ export const commandDefinitions = [
     new SlashCommandBuilder()
         .setName("setchannel")
         .setDescription("Set channel for bot reminders")
+        .setDefaultMemberPermissions(SERVER_MANAGER_PERMISSIONS)
         .addChannelOption((opt) =>
-            opt.setName("channel").setDescription("Target reminder channel").setRequired(true)
+            opt
+                .setName("channel")
+                .setDescription("Target reminder channel")
+                .addChannelTypes(ChannelType.GuildText)
+                .setRequired(true)
         ),
     buildClosingPhraseCommand(CLOSING_PHRASE_COMMAND),
     new SlashCommandBuilder()
@@ -66,7 +79,7 @@ export const commandDefinitions = [
         .addSubcommand((sub) =>
             sub
                 .setName("mode")
-                .setDescription("Set GIF source mode")
+                .setDescription("Set GIF source mode for the server (Manage Server)")
                 .addStringOption((opt) =>
                     opt
                         .setName("mode")
@@ -87,7 +100,11 @@ export const commandDefinitions = [
                 .setName("add")
                 .setDescription("Add a Tenor view URL to your custom GIF list")
                 .addStringOption((opt) =>
-                    opt.setName("url").setDescription("Tenor view URL").setRequired(true)
+                    opt
+                        .setName("url")
+                        .setDescription("Tenor view URL")
+                        .setMaxLength(MAX_TENOR_VIEW_URL_LENGTH)
+                        .setRequired(true)
                 )
         )
         .addSubcommand((sub) =>
@@ -129,6 +146,7 @@ export const commandDefinitions = [
     new SlashCommandBuilder()
         .setName("checkdrops")
         .setDescription("Run a drops check now")
+        .setDefaultMemberPermissions(SERVER_MANAGER_PERMISSIONS)
         .addStringOption((opt) =>
             opt
                 .setName("mode")
