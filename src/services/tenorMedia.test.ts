@@ -4,6 +4,7 @@ import {
     createTenorMediaResolver,
     decodeEscapedTenorUrl,
     downloadMedia,
+    readBodyWithinLimit,
     getMediaBaseId,
     getMediaToken,
     parseTenorPage,
@@ -194,4 +195,29 @@ test("downloadMedia returns the bytes, and undefined for error statuses and netw
     assert.deepEqual(await downloadMedia("https://media.tenor.com/a.gif", 1000, ok), bytes);
     assert.equal(await downloadMedia("https://media.tenor.com/a.gif", 1000, notFound), undefined);
     assert.equal(await downloadMedia("https://media.tenor.com/a.gif", 1000, broken), undefined);
+});
+
+test("downloadMedia refuses media larger than the limit, whether declared or streamed", async () => {
+    const declaredTooLarge = (async () =>
+        new Response("x", { headers: { "content-length": String(64 * 1024 * 1024) } })) as typeof fetch;
+    const streamedTooLarge = (async () =>
+        new Response(
+            new ReadableStream({
+                start(controller) {
+                    for (let index = 0; index < 4; index++) controller.enqueue(new Uint8Array(1024));
+                    controller.close();
+                }
+            })
+        )) as typeof fetch;
+    const withinLimit = (async () => new Response(new Uint8Array(2048))) as typeof fetch;
+
+    assert.equal(await downloadMedia("https://media.tenor.com/a.gif", 1000, declaredTooLarge), undefined);
+    assert.equal(await downloadMedia("https://media.tenor.com/a.gif", 1000, streamedTooLarge, 3000), undefined);
+    assert.equal((await downloadMedia("https://media.tenor.com/a.gif", 1000, withinLimit, 3000))?.length, 2048);
+});
+
+test("readBodyWithinLimit returns the whole body when it fits", async () => {
+    const body = await readBodyWithinLimit(new Response("hello"), 5);
+    assert.equal(body?.toString("utf8"), "hello");
+    assert.equal(await readBodyWithinLimit(new Response("hello!"), 5), undefined);
 });

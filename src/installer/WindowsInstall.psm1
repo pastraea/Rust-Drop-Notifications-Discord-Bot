@@ -23,6 +23,34 @@ function Set-PrivateInstallDirectory([string]$Path) {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
+# ffmpeg-static downloads a prebuilt ffmpeg during installation without checking it, and npm's lockfile integrity
+# covers only the npm package, not that download. Pin the binary to the SHA-256 that GitHub publishes for the
+# `ffmpeg-win32-x64` asset of the release ffmpeg-static uses. When a dependency update changes ffmpeg-static's
+# `binary-release-tag`, update both values from that release's published digest; CI fails until they match.
+$script:FfmpegBinaryRelease = 'b6.1.1'
+$script:FfmpegBinarySha256 = '04E1307997530F9CF2FE35CBA2CA7E8875CA91DA02F89D6C7243DF819C94AD00'
+
+# Accepts the media tools only when the downloaded ffmpeg is exactly the published binary. A truncated download
+# or a substituted file is removed and installation stops before anything is replaced.
+function Assert-MediaToolsBinary([string]$Directory) {
+    $package = Join-Path $Directory 'node_modules\ffmpeg-static\package.json'
+    $binary = Join-Path $Directory 'node_modules\ffmpeg-static\ffmpeg.exe'
+    Assert-PlainPath $package
+    Assert-PlainPath $binary
+    if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw 'Media tools verification failed: ffmpeg-static is not installed.' }
+    $settings = (Get-Content -LiteralPath $package -Raw | ConvertFrom-Json).PSObject.Properties['ffmpeg-static']
+    $release = if ($settings) { [string]$settings.Value.'binary-release-tag' } else { '' }
+    if ($release -cne $script:FfmpegBinaryRelease) {
+        throw "Media tools verification failed: ffmpeg-static uses binary release '$release', but this setup only trusts '$($script:FfmpegBinaryRelease)'."
+    }
+    $verified = (Test-Path -LiteralPath $binary -PathType Leaf) -and
+        ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ieq $script:FfmpegBinarySha256)
+    if (-not $verified) {
+        if (Test-Path -LiteralPath $binary) { Remove-Item -LiteralPath $binary -Force }
+        throw 'Media tools verification failed: the downloaded ffmpeg is incomplete or does not match the published release, so it was removed. Check the network connection and try again.'
+    }
+}
+
 function Invoke-InstallCommand([string]$Executable, [string[]]$Arguments, [string]$Directory, [string]$Label) {
     $environmentKeys = @('DISCORD_TOKEN', 'DISCORD_CLIENT_ID', 'DISCORD_GUILD_ID', 'DISCORD_PUBLIC_KEY',
         'DATABASE_PATH', 'TWITCH_CLIENT_ID', 'TWITCH_CLIENT_SECRET', 'TWITCH_MOCK_DROPS', 'KICK_MOCK_DROPS', 'CHECK_INTERVAL_MS', 'LOG_LEVEL')
@@ -448,6 +476,7 @@ function Install-WindowsBotCore($Plan) {
         # only dependency whose install step is needed at runtime, so just that step is run afterwards.
         Invoke-InstallCommand $tools.Npm @('ci', '--ignore-scripts', '--no-audit', '--no-fund') $stage 'Dependency installation'
         Invoke-InstallCommand $tools.Npm @('rebuild', 'ffmpeg-static') $stage 'Media tools installation'
+        Assert-MediaToolsBinary $stage
         Invoke-InstallCommand $tools.Npm @('run', 'build') $stage 'Bot build'
         if (-not (Test-Path -LiteralPath (Join-Path $stage 'dist\index.js'))) { throw 'Build did not produce the bot entry point.' }
         $validation = Join-Path $stage 'src\installer\validateConfiguration.cjs'

@@ -4,7 +4,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import ffmpegPath from "ffmpeg-static";
-import { GifCodec } from "gifwrap";
 import type { BotDb, TimedAlertType } from "../db.js";
 import { logger } from "../logger.js";
 import { isValidTenorViewUrl, normalizeTenorViewUrl } from "./tenor.js";
@@ -54,6 +53,8 @@ const MAX_GIF_RESOLVE_ATTEMPTS = 4;
 const GIF_DOWNLOAD_TIMEOUT_MS = 3000;
 const MIN_GIF_WIDTH = 560;
 const MAX_GIF_UPSCALE_FACTOR = 2;
+/** Upscaling is skipped when the result would be taller than this, which bounds ffmpeg's work and memory. */
+const MAX_UPSCALED_GIF_HEIGHT = 2048;
 const GIF_UPSCALE_TIMEOUT_MS = 12000;
 const PERF_LOG_ENABLED = process.env.RUST_DROPS_PERF_LOG === "1";
 const perfLog = logger.child("perf");
@@ -283,22 +284,35 @@ async function sendMemeNotification(
     }
 }
 
+/**
+ * Reads a GIF's logical screen size from its 10-byte header without decoding any frames, so untrusted image
+ * data is never decompressed in this process. Returns undefined for anything that is not a GIF.
+ */
+export function readGifDimensions(buffer: Buffer): { width: number; height: number } | undefined {
+    if (buffer.length < 10) return undefined;
+    const signature = buffer.toString("latin1", 0, 6);
+    if (signature !== "GIF87a" && signature !== "GIF89a") return undefined;
+    return { width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
+}
+
+/** Returns the width to upscale a GIF to, or undefined when it should be posted as it is. */
+export function getGifUpscaleWidth(buffer: Buffer): number | undefined {
+    const size = readGifDimensions(buffer);
+    if (!size || size.width <= 0 || size.height <= 0 || size.width >= MIN_GIF_WIDTH) return undefined;
+
+    const targetScale = Math.min(MAX_GIF_UPSCALE_FACTOR, Math.ceil(MIN_GIF_WIDTH / size.width));
+    if (targetScale <= 1 || size.height * targetScale > MAX_UPSCALED_GIF_HEIGHT) return undefined;
+
+    return size.width * targetScale;
+}
+
 async function upscaleGifIfNeeded(sourceBuffer: Buffer): Promise<Buffer> {
     try {
-        const codec = new GifCodec();
-        const decoded = await codec.decodeGif(sourceBuffer);
-
-        const sourceWidth = decoded.frames[0]?.bitmap.width ?? 0;
-        if (sourceWidth <= 0 || sourceWidth >= MIN_GIF_WIDTH) {
+        const targetWidth = getGifUpscaleWidth(sourceBuffer);
+        if (targetWidth === undefined) {
             return sourceBuffer;
         }
 
-        const targetScale = Math.min(MAX_GIF_UPSCALE_FACTOR, Math.ceil(MIN_GIF_WIDTH / sourceWidth));
-        if (targetScale <= 1) {
-            return sourceBuffer;
-        }
-
-        const targetWidth = sourceWidth * targetScale;
         const upscaled = await upscaleGifWithFfmpeg(sourceBuffer, targetWidth);
         return upscaled ?? sourceBuffer;
     } catch {

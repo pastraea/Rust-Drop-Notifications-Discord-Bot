@@ -96,6 +96,32 @@ try {
             Assert-InstallTest ($LASTEXITCODE -eq 0) 'Online SQLite backup lost WAL data or modified its source.'
         }
     }
+    # Media tools verification: only the pinned ffmpeg binary is accepted; anything else is removed.
+    $media = Join-Path $temporary 'media-tools'
+    New-Item -ItemType Directory -Path (Join-Path $media 'node_modules\ffmpeg-static') -Force | Out-Null
+    $mediaPackage = Join-Path $media 'node_modules\ffmpeg-static\package.json'
+    $mediaBinary = Join-Path $media 'node_modules\ffmpeg-static\ffmpeg.exe'
+    $pinnedRelease = & $module { $script:FfmpegBinaryRelease }
+    $pinnedHash = & $module { $script:FfmpegBinarySha256 }
+    [IO.File]::WriteAllText($mediaPackage, '{"name":"ffmpeg-static","ffmpeg-static":{"binary-release-tag":"' + $pinnedRelease + '"}}')
+    [IO.File]::WriteAllBytes($mediaBinary, [byte[]](1..64))
+    Assert-InstallFailure { & $module { param($Folder) Assert-MediaToolsBinary $Folder } $media } 'Media tools verification failed: the downloaded ffmpeg'
+    Assert-InstallTest (-not (Test-Path -LiteralPath $mediaBinary)) 'A mismatched ffmpeg binary must be removed.'
+    Assert-InstallFailure { & $module { param($Folder) Assert-MediaToolsBinary $Folder } $media } 'Media tools verification failed: the downloaded ffmpeg'
+    [IO.File]::WriteAllBytes($mediaBinary, [byte[]](1..64))
+    & $module { param($Hash) $script:FfmpegBinarySha256 = $Hash } (Get-FileHash -LiteralPath $mediaBinary -Algorithm SHA256).Hash
+    try {
+        & $module { param($Folder) Assert-MediaToolsBinary $Folder } $media
+        Assert-InstallTest (Test-Path -LiteralPath $mediaBinary) 'A matching ffmpeg binary must be kept.'
+        [IO.File]::WriteAllText($mediaPackage, '{"name":"ffmpeg-static","ffmpeg-static":{"binary-release-tag":"b0.0.0-untrusted"}}')
+        Assert-InstallFailure { & $module { param($Folder) Assert-MediaToolsBinary $Folder } $media } 'only trusts'
+    } finally { & $module { param($Hash) $script:FfmpegBinarySha256 = $Hash } $pinnedHash }
+    $bundledFfmpeg = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'node_modules\ffmpeg-static\package.json'
+    if (Test-Path -LiteralPath $bundledFfmpeg) {
+        $bundledRelease = (Get-Content -LiteralPath $bundledFfmpeg -Raw | ConvertFrom-Json).'ffmpeg-static'.'binary-release-tag'
+        Assert-InstallTest ($bundledRelease -ceq $pinnedRelease) "ffmpeg-static now downloads binary release '$bundledRelease'; update the pinned release and SHA-256 in WindowsInstall.psm1."
+    }
+
     $privateFolder = Join-Path $temporary 'private-acl'
     New-Item -ItemType Directory -Path $privateFolder | Out-Null
     & $module { param($Folder) Set-PrivateInstallDirectory $Folder } $privateFolder
@@ -129,6 +155,11 @@ try {
                 New-Item -ItemType Directory -Path (Join-Path $Directory 'dist') | Out-Null
                 'fixture-built-bot' | Set-Content (Join-Path $Directory 'dist\index.js')
             }
+        }
+        function script:Assert-MediaToolsBinary {
+            param($Directory)
+            $script:commands += 'Media tools verification'
+            if ($script:failLabel -eq 'Media tools verification') { throw 'Media tools verification failed: fixture mismatch' }
         }
         function script:Write-InstallLauncher {
             param($Destination, $Tools)
@@ -215,6 +246,11 @@ try {
     Assert-InstallTest ((& $module { $script:events }) -notcontains 'remove-old') 'Old installation removed before new build succeeded.'
     Assert-InstallTest (-not (Test-Path $options.Destination)) 'Failed staging created final installation.'
     & $module { $script:failLabel = ''; $script:events = @() }
+    & $module { $script:failLabel = 'Media tools verification' }
+    Assert-InstallFailure { Install-WindowsBot $plan } 'Media tools verification failed'
+    Assert-InstallTest ((& $module { $script:events }) -notcontains 'remove-old') 'Old installation removed before the downloaded ffmpeg was verified.'
+    Assert-InstallTest (-not (Test-Path $options.Destination)) 'A failed ffmpeg verification created the final installation.'
+    & $module { $script:failLabel = ''; $script:events = @() }
     $options.RunOnLogon = $true
     $options.StartNow = $true
     $options.RegisterCommands = $true
@@ -227,6 +263,8 @@ try {
     $mediaIndex = [array]::IndexOf($commands, 'Media tools installation: rebuild ffmpeg-static')
     Assert-InstallTest ($dependencyIndex -ge 0) 'Dependencies must install with --ignore-scripts so better-sqlite3 is never compiled from source (no C++ build tools are required).'
     Assert-InstallTest ($mediaIndex -gt $dependencyIndex) 'The ffmpeg-static install step must run after the script-free dependency install.'
+    $verifyIndex = [array]::IndexOf($commands, 'Media tools verification')
+    Assert-InstallTest ($verifyIndex -gt $mediaIndex -and $verifyIndex -lt [array]::IndexOf($commands, 'Bot build: run build')) 'The downloaded ffmpeg must be verified right after it is installed and before the build.'
     Assert-InstallTest (@($commands | Where-Object { $_ -match '^Dependency installation: ci ' -and $_ -notmatch '--ignore-scripts' }).Count -eq 0) 'No install may run npm scripts.'
     Assert-InstallTest ([array]::IndexOf($events, 'Discord command registration') -lt [array]::IndexOf($events, 'remove-old')) 'Command registration failure could destroy old installation.'
     Assert-InstallTest ($events -contains 'startup' -and $events -contains 'start-now') 'Selected startup/start options ignored.'

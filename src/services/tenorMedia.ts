@@ -17,6 +17,38 @@ const VIEW_FETCH_TIMEOUT_MS = 2500;
 const PROBE_TIMEOUT_MS = 1500;
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const PROBE_LIMIT = 8;
+/** Largest Tenor view page read. Real pages are a few hundred kilobytes. */
+const MAX_PAGE_BYTES = 4 * 1024 * 1024;
+/** Largest GIF downloaded. Well above what Discord accepts as a bot upload; it exists to keep memory bounded. */
+export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Reads a response body, giving up (and cancelling the transfer) once it exceeds `maxBytes`. A declared
+ * Content-Length above the limit is refused before any data is read.
+ */
+export async function readBodyWithinLimit(response: Response, maxBytes: number): Promise<Buffer | undefined> {
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        await response.body?.cancel().catch(() => undefined);
+        return undefined;
+    }
+    if (!response.body) return Buffer.alloc(0);
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            return undefined;
+        }
+        chunks.push(value);
+    }
+    return Buffer.concat(chunks, total);
+}
 
 /** Decodes escaped Tenor media URL fragments extracted from page sources. */
 export function decodeEscapedTenorUrl(value: string): string {
@@ -137,7 +169,10 @@ export function createTenorMediaResolver(options: TenorMediaResolverOptions = {}
             });
             if (!response.ok) return undefined;
 
-            const { candidates, baseId } = parseTenorPage(await response.text());
+            const body = await readBodyWithinLimit(response, MAX_PAGE_BYTES);
+            if (!body) return undefined;
+
+            const { candidates, baseId } = parseTenorPage(body.toString("utf8"));
             if (candidates.length === 0) return undefined;
             if (selection === "first") return candidates[0];
 
@@ -175,11 +210,12 @@ export function createTenorMediaResolver(options: TenorMediaResolverOptions = {}
 /** Shared resolver used by the application. */
 export const tenorMedia = createTenorMediaResolver();
 
-/** Downloads a media URL into memory, or returns undefined on any failure. */
+/** Downloads a media URL into memory, or returns undefined on any failure or when it exceeds `maxBytes`. */
 export async function downloadMedia(
     mediaUrl: string,
     timeoutMs: number,
-    fetchImpl: typeof fetch = (input, init) => fetch(input, init)
+    fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+    maxBytes = MAX_MEDIA_BYTES
 ): Promise<Buffer | undefined> {
     try {
         const response = await fetchImpl(mediaUrl, {
@@ -188,7 +224,7 @@ export async function downloadMedia(
             signal: AbortSignal.timeout(timeoutMs)
         });
         if (!response.ok) return undefined;
-        return Buffer.from(await response.arrayBuffer());
+        return await readBodyWithinLimit(response, maxBytes);
     } catch {
         return undefined;
     }
